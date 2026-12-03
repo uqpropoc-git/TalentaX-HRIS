@@ -121,7 +121,7 @@
   <section id="employeeView" class="hidden min-h-screen bg-surface pb-24">
     <div class="mx-auto min-h-screen max-w-md bg-surface shadow-xl md:my-0">
 
-      <header class="relative rounded-b-[28px] bg-gradient-to-br from-brand via-brand-light to-[#B71C1C] px-5 pt-5 pb-16 text-white shadow-lg">
+      <header class="relative z-10 rounded-b-[28px] bg-gradient-to-br from-brand via-brand-light to-[#B71C1C] px-5 pt-5 pb-16 text-white shadow-lg">
         <div class="flex items-center justify-between">
           <div>
             <p id="empCompanyName" class="text-[11px] font-bold uppercase tracking-wider text-white/80">PT TalentaX Nusantara</p>
@@ -169,8 +169,8 @@
       </header>
 
       <!-- TAB 1: HOME -->
-      <div id="empTabHome" class="emp-tab-panel px-4">
-        <div class="-mt-10 rounded-2xl bg-white p-4 shadow-lg shadow-slate-200/80">
+      <div id="empTabHome" class="emp-tab-panel relative z-20 px-4">
+        <div class="relative z-20 -mt-10 rounded-2xl bg-white p-4 shadow-lg shadow-slate-200/80">
           <div class="grid grid-cols-4 gap-y-4 gap-x-2 text-center">
             <button type="button" data-emp-action="openAttendanceModal" class="talenta-menu-item">
               <div class="talenta-menu-icon bg-red-50 text-brand">
@@ -266,8 +266,8 @@
       </div>
 
       <!-- TAB 2: EMPLOYEE DIRECTORY -->
-      <div id="empTabEmployee" class="emp-tab-panel hidden px-4 pt-4">
-        <div class="-mt-10 rounded-2xl bg-white p-4 shadow-md">
+      <div id="empTabEmployee" class="emp-tab-panel relative z-20 hidden px-4 pt-4">
+        <div class="relative z-20 -mt-10 rounded-2xl bg-white p-4 shadow-md">
           <h3 class="text-base font-extrabold text-slate-800">Daftar Karyawan &amp; Status Hadir</h3>
           <input id="empDirectorySearch" type="text" placeholder="Cari nama, divisi, jabatan..."
             class="mt-3 w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs focus:border-brand focus:bg-white focus:outline-none" />
@@ -276,8 +276,8 @@
       </div>
 
       <!-- TAB 3: INBOX -->
-      <div id="empTabInbox" class="emp-tab-panel hidden px-4 pt-4">
-        <div class="-mt-10 rounded-2xl bg-white p-4 shadow-md">
+      <div id="empTabInbox" class="emp-tab-panel relative z-20 hidden px-4 pt-4">
+        <div class="relative z-20 -mt-10 rounded-2xl bg-white p-4 shadow-md">
           <h3 class="text-base font-extrabold text-slate-800">Inbox &amp; Status Pengajuan</h3>
           <p class="text-xs text-slate-500">Pantau status persetujuan Cuti, Izin, Sakit, dan Lembur Anda.</p>
         </div>
@@ -285,8 +285,8 @@
       </div>
 
       <!-- TAB 4: ACCOUNT -->
-      <div id="empTabAccount" class="emp-tab-panel hidden px-4 pt-4">
-        <div class="-mt-10 rounded-2xl bg-white p-4 shadow-md">
+      <div id="empTabAccount" class="emp-tab-panel relative z-20 hidden px-4 pt-4">
+        <div class="relative z-20 -mt-10 rounded-2xl bg-white p-4 shadow-md">
           <h3 class="text-base font-extrabold text-slate-800">Akun &amp; Informasi Kepegawaian</h3>
           <div id="empAccountDetails" class="mt-3 space-y-2 text-xs"></div>
           <div class="mt-4 flex flex-col gap-2 border-t border-slate-100 pt-4">
