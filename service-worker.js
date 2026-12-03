@@ -1,84 +1,69 @@
 /**
  * ============================================================================
- * TALENTAX HRIS - SERVICE WORKER (PWA & TWA APK READY)
+ * TALENTAX HRIS V2.0 - SERVICE WORKER (PWA & TWA OFFLINE SHELL)
  * ============================================================================
- * Strategi:
- * - App Shell (HTML, CSS, JS, Manifest, Icons): Network-First dengan fallback cache
- *   agar update di GitHub Pages langsung aktif saat online, namun tetap cepat.
- * - API Google Apps Script (script.google.com) & request POST: Network-Only
- *   (tidak pernah di-cache agar absensi, GPS, cuti & payroll selalu real-time).
  */
-
-var CACHE_NAME = 'talentax-hris-v2.0.1';
-var APP_SHELL = [
+const CACHE_NAME = 'talentax-hris-v2.0.1';
+const APP_SHELL = [
   './',
   './index.html',
   './style.css',
   './app.js',
   './manifest.webmanifest',
   './icons/icon-192.png',
-  './icons/icon-512.png'
+  './icons/icon-512.png',
+  './icons/icon-maskable-512.png'
 ];
 
-self.addEventListener('install', function (event) {
+self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then(function (cache) {
-      return cache.addAll(APP_SHELL);
-    })
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)).then(() => self.skipWaiting())
   );
-  self.skipWaiting();
 });
 
-self.addEventListener('activate', function (event) {
+self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then(function (keys) {
-      return Promise.all(
-        keys.map(function (key) {
+    caches.keys().then((keys) =>
+      Promise.all(
+        keys.map((key) => {
           if (key !== CACHE_NAME) {
             return caches.delete(key);
           }
+          return null;
         })
-      );
-    })
+      )
+    ).then(() => self.clients.claim())
   );
-  self.clients.claim();
 });
 
-self.addEventListener('fetch', function (event) {
-  var req = event.request;
+self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  const url = new URL(req.url);
 
-  // Jangan pernah cache request selain GET (misal POST ke GAS)
-  if (req.method !== 'GET') return;
-
-  var url = new URL(req.url);
-
-  // Bypass API GAS, Google Drive/lh3, dan peta tile OpenStreetMap
-  if (
-    url.hostname.indexOf('script.google.com') !== -1 ||
-    url.hostname.indexOf('script.googleusercontent.com') !== -1 ||
-    url.hostname.indexOf('tile.openstreetmap.org') !== -1
-  ) {
+  if (req.method !== 'GET' || url.hostname.includes('script.google.com') || url.hostname.includes('script.googleusercontent.com')) {
     return;
   }
 
-  // Untuk navigasi & aset lokal: Network-First
-  if (url.origin === self.location.origin) {
+  if (url.hostname.includes('tile.openstreetmap.org')) {
     event.respondWith(
-      fetch(req)
-        .then(function (networkResponse) {
-          if (networkResponse && networkResponse.status === 200) {
-            var clone = networkResponse.clone();
-            caches.open(CACHE_NAME).then(function (cache) {
-              cache.put(req, clone);
-            });
-          }
-          return networkResponse;
-        })
-        .catch(function () {
-          return caches.match(req).then(function (cached) {
-            return cached || caches.match('./index.html');
-          });
-        })
+      fetch(req).catch(() => caches.match(req))
     );
+    return;
   }
+
+  event.respondWith(
+    caches.match(req).then((cached) => {
+      const networkFetch = fetch(req)
+        .then((res) => {
+          if (res && res.status === 200 && res.type === 'basic') {
+            const clone = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, clone));
+          }
+          return res;
+        })
+        .catch(() => cached);
+
+      return cached || networkFetch;
+    })
+  );
 });
