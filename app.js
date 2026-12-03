@@ -2,28 +2,25 @@
  * ============================================================================
  * TALENTAX HRIS (V2.0 - FULL COMPLIANCE) - FRONTEND APPLICATION (GitHub Pages)
  * ============================================================================
- * Konfigurasi 1 Variabel URL Web App Google Apps Script di bawah ini:
  */
-var DEFAULT_GAS_WEBAPP_URL = 'https://script.google.com/macros/s/AKfycbzKv4rnCFOlY4DVn52513SPboRRBvGzhyr7eRzRCokgouWjs6vV3y7a40YgjUigQnxK/exec';
-
-// ============================================================================
-// STATE & KONSTANTA
-// ============================================================================
+var DEFAULT_GAS_WEBAPP_URL = 'https://script.google.com/macros/s/AKfycbyKuOatWbsf59AvhnraZvzC0r5ueva4cGTSCn06w5IOyzUP1f8KyIRey6zuP9GCUs5-/exec';
 
 var STATE = {
   user: null,
   dashboard: null,
-  activeView: 'login', // 'login' | 'employee' | 'admin'
+  activeView: 'login',
   activeEmpTab: 'Home',
   activeAdminSection: 'Overview',
   timerInterval: null,
   attMap: null,
+  attUserMarker: null,
   attLat: null,
   attLng: null,
   attDistance: null,
   adminMap: null,
   adminMarker: null,
-  adminCircle: null
+  adminCircle: null,
+  deferredInstallPrompt: null
 };
 
 var DIVISI_LIST = ['Produksi dan K3LH', 'Pengolahan dan Pengapalan'];
@@ -39,10 +36,6 @@ var CUTI_KHUSUS_UU27 = [
   'Cuti Menikahkan / Khitan / Baptis Anak (2 Hari)',
   'Cuti Anggota Keluarga Inti/Serumah Meninggal (2 Hari / 1 Hari)'
 ];
-
-// ============================================================================
-// API & KONFIGURASI URL GAS
-// ============================================================================
 
 function getGasUrl() {
   var saved = localStorage.getItem('talentax_gas_url');
@@ -85,10 +78,6 @@ async function apiCall(action, payload, loadingMsg) {
     }
   }
 }
-
-// ============================================================================
-// UTILITAS UI, FORMATTER, GAMBAR & GEOFENCING
-// ============================================================================
 
 function showLoading(text) {
   var el = document.getElementById('loadingOverlay');
@@ -221,6 +210,7 @@ function closeModal() {
   if (STATE.attMap) {
     STATE.attMap.remove();
     STATE.attMap = null;
+    STATE.attUserMarker = null;
   }
   var backdrop = document.getElementById('modalBackdrop');
   backdrop.classList.add('hidden');
@@ -237,11 +227,8 @@ function openImageModal(title, url) {
   );
 }
 
-// ============================================================================
-// INISIALISASI APLIKASI & AUTHENTICATION
-// ============================================================================
-
 document.addEventListener('DOMContentLoaded', function () {
+  initPWA();
   initEventListeners();
   updateGasStatusBadge();
 
@@ -255,6 +242,53 @@ document.addEventListener('DOMContentLoaded', function () {
     switchView('login');
   }
 });
+
+function initPWA() {
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./service-worker.js').catch(function () {});
+  }
+
+  window.addEventListener('beforeinstallprompt', function (e) {
+    e.preventDefault();
+    STATE.deferredInstallPrompt = e;
+    toggleInstallButtons(true);
+  });
+
+  window.addEventListener('appinstalled', function () {
+    STATE.deferredInstallPrompt = null;
+    toggleInstallButtons(false);
+    showToast('TalentaX HRIS berhasil terpasang di perangkat Anda.', 'success');
+  });
+
+  ['loginInstallBtn', 'empInstallPwaBtn'].forEach(function (id) {
+    var btn = document.getElementById(id);
+    if (!btn) return;
+    btn.addEventListener('click', async function () {
+      if (!STATE.deferredInstallPrompt) {
+        showToast('Gunakan menu browser "Add to Home Screen / Tambahkan ke Layar Utama".', 'info');
+        return;
+      }
+      STATE.deferredInstallPrompt.prompt();
+      var choice = await STATE.deferredInstallPrompt.userChoice;
+      if (choice && choice.outcome === 'accepted') {
+        STATE.deferredInstallPrompt = null;
+        toggleInstallButtons(false);
+      }
+    });
+  });
+}
+
+function toggleInstallButtons(visible) {
+  var loginBtn = document.getElementById('loginInstallBtn');
+  var empBtn = document.getElementById('empInstallPwaBtn');
+  if (loginBtn) {
+    loginBtn.classList.toggle('hidden', !visible);
+    loginBtn.classList.toggle('flex', visible);
+  }
+  if (empBtn) {
+    empBtn.classList.toggle('hidden', !visible);
+  }
+}
 
 function updateGasStatusBadge() {
   var url = getGasUrl();
@@ -272,7 +306,6 @@ function updateGasStatusBadge() {
 }
 
 function initEventListeners() {
-  // Login & GAS Config
   document.getElementById('toggleGasConfigBtn').addEventListener('click', function () {
     document.getElementById('gasConfigBox').classList.toggle('hidden');
   });
@@ -316,13 +349,11 @@ function initEventListeners() {
     }
   });
 
-  // Modal Close
   document.getElementById('modalCloseBtn').addEventListener('click', closeModal);
   document.getElementById('modalBackdrop').addEventListener('click', function (e) {
     if (e.target.id === 'modalBackdrop') closeModal();
   });
 
-  // Employee View Actions
   document.getElementById('empRefreshBtn').addEventListener('click', function () {
     if (STATE.user) refreshDashboard(STATE.user.user_id);
   });
@@ -392,7 +423,6 @@ function initEventListeners() {
 
   document.getElementById('empChangePasswordBtn').addEventListener('click', openChangePasswordModal);
 
-  // Admin Sidebar & Refresh
   document.getElementById('openAdminSidebarBtn').addEventListener('click', function () {
     document.getElementById('adminSidebar').classList.remove('-translate-x-full');
   });
@@ -443,12 +473,18 @@ async function refreshDashboard(userId, initialRoute) {
     renderAdminSection(STATE.activeAdminSection || 'Overview');
   } else {
     renderEmployeeView();
+    if (initialRoute) handleUrlShortcut_();
   }
 }
 
-// ============================================================================
-// EMPLOYEE MOBILE-FIRST VIEW (GAYA MEKARI TALENTA)
-// ============================================================================
+function handleUrlShortcut_() {
+  try {
+    var params = new URLSearchParams(window.location.search);
+    var sc = params.get('shortcut');
+    if (sc === 'attendance') openAttendanceModal();
+    else if (sc === 'timeoff') openTimeOffModal();
+  } catch (e) {}
+}
 
 function switchEmpTab(tabName) {
   STATE.activeEmpTab = tabName;
@@ -478,7 +514,6 @@ function renderEmployeeView() {
   document.getElementById('empTenureBadge').textContent = 'Masa Kerja: ' + (u.masa_kerja_realtime || '-');
   document.getElementById('empAvatar').src = getAvatarUrl(u.foto_profil, u.nama_lengkap);
 
-  // Kuota Cuti & Overtime Office
   document.getElementById('empSisaCutiCard').innerHTML =
     escapeHtml(u.sisa_cuti_tahunan || 0) + ' <span class="text-xs font-medium text-slate-500">hr</span>';
   document.getElementById('empIstirahatPanjangCard').innerHTML =
@@ -494,7 +529,6 @@ function renderEmployeeView() {
       '<span class="text-sm">' + escapeHtml((d.active_attendance && d.active_attendance.shift) || 'Siap') + '</span>';
   }
 
-  // Indikator Absen Tengah khusus CHF dan Pengapalan
   var midWrap = document.getElementById('midAttendanceIndicatorWrap');
   var headerMidBtn = document.getElementById('headerMidBtn');
   var headerMidWin = document.getElementById('headerMidWindowText');
@@ -521,7 +555,6 @@ function renderEmployeeView() {
     midWrap.classList.add('hidden');
   }
 
-  // Quick Action Card Title
   var quickTitle = document.getElementById('quickClockTitle');
   var quickSub = document.getElementById('quickClockSub');
   if (!act || !act.jam_masuk) {
@@ -535,7 +568,6 @@ function renderEmployeeView() {
     quickSub.textContent = 'Masuk ' + act.jam_masuk + ' • Pulang ' + act.jam_pulang;
   }
 
-  // Badge Inbox
   var badge = document.getElementById('empInboxBadge');
   if (d.inbox_badge > 0) {
     badge.textContent = d.inbox_badge;
@@ -576,7 +608,6 @@ function startLiveWorkingTimer() {
     return;
   }
 
-  // Hitung waktu masuk (mendukung Shift III lewat tengah malam)
   var tglParts = String(act.tanggal).split('-').map(Number);
   var jamParts = String(act.jam_masuk).split(':').map(Number);
   var startDT = new Date(tglParts[0], tglParts[1] - 1, tglParts[2], jamParts[0] || 0, jamParts[1] || 0, 0);
@@ -864,10 +895,6 @@ function openChangePasswordModal() {
   });
 }
 
-// ============================================================================
-// MODAL LIVE ATTENDANCE (SELFIE KAMERA NATIVE + GPS LEAFLET + ABSEN TENGAH)
-// ============================================================================
-
 function openAttendanceModal(preferredMode) {
   var d = STATE.dashboard;
   var u = d.user;
@@ -1056,6 +1083,7 @@ function initAttMap(office) {
   if (STATE.attMap) {
     STATE.attMap.remove();
     STATE.attMap = null;
+    STATE.attUserMarker = null;
   }
   var lat = Number(office.latitude || -2.2099);
   var lng = Number(office.longitude || 113.9191);
@@ -1068,6 +1096,9 @@ function initAttMap(office) {
 
   L.marker([lat, lng]).addTo(STATE.attMap).bindPopup('Titik Kantor');
   L.circle([lat, lng], { radius: rad, color: '#C82333', fillColor: '#C82333', fillOpacity: 0.12 }).addTo(STATE.attMap);
+  setTimeout(function () {
+    if (STATE.attMap) STATE.attMap.invalidateSize();
+  }, 50);
 }
 
 function locateUserForAttendance(office) {
@@ -1083,13 +1114,16 @@ function locateUserForAttendance(office) {
     function (pos) {
       STATE.attLat = pos.coords.latitude;
       STATE.attLng = pos.coords.longitude;
-      var dist = calculateDistanceMeters_(office.latitude, office.longitude, STATE.attLat, STATE.attLng);
+      var dist = calculateDistanceMeters(office.latitude, office.longitude, STATE.attLat, STATE.attLng);
       STATE.attDistance = dist;
       var rad = Number(office.radius_meter || 150);
       var inRadius = dist <= rad;
 
       if (STATE.attMap) {
-        L.circleMarker([STATE.attLat, STATE.attLng], {
+        if (STATE.attUserMarker) {
+          STATE.attMap.removeLayer(STATE.attUserMarker);
+        }
+        STATE.attUserMarker = L.circleMarker([STATE.attLat, STATE.attLng], {
           radius: 8,
           color: '#0f172a',
           fillColor: inRadius ? '#10b981' : '#ef4444',
@@ -1115,14 +1149,6 @@ function locateUserForAttendance(office) {
     { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
   );
 }
-
-function calculateDistanceMeters_(a, b, c, d) {
-  return calculateDistanceMeters(a, b, c, d);
-}
-
-// ============================================================================
-// MODAL TIME OFF (CUTI / IZIN / SAKIT UU NO. 27 TAHUN 2026) & OVERTIME
-// ============================================================================
 
 function openTimeOffModal() {
   var u = STATE.user;
@@ -1297,10 +1323,6 @@ function openOvertimeModal() {
   });
 }
 
-// ============================================================================
-// ADMIN DESKTOP DASHBOARD
-// ============================================================================
-
 function renderAdminChrome() {
   var d = STATE.dashboard;
   var u = STATE.user;
@@ -1414,9 +1436,9 @@ function renderAdminOverview() {
   });
 
   document.getElementById('syncLeaveQuotaBtn').addEventListener('click', async function () {
-    if (!confirm('Sinkronkan jatah Cuti Tahunan (12 hari bagi masa kerja > 12 bln) dan Istirahat Panjang (30 hari kelipatan 5 thn)?')) return;
+    if (!confirm('Sinkronkan jatah Cuti Tahunan & Istirahat Panjang (mode top-up aman)?')) return;
     try {
-      var res = await apiCall('syncAnnualLeaveQuota', { admin_id: STATE.user.user_id, tahun: new Date().getFullYear() }, 'Menyinkronkan kuota cuti...');
+      var res = await apiCall('syncAnnualLeaveQuota', { admin_id: STATE.user.user_id, tahun: new Date().getFullYear(), mode: 'topup' }, 'Menyinkronkan kuota cuti...');
       showToast(res.message, 'success');
       await refreshDashboard(STATE.user.user_id);
     } catch (err) {
@@ -1458,7 +1480,7 @@ function renderAdminApprovals() {
                   '<td><div>' + escapeHtml(l.keterangan) + '</div>' + (l.lampiran_url ? '<a href="' + escapeHtml(l.lampiran_url) + '" target="_blank" rel="noopener" class="text-[11px] font-bold text-brand underline">Lihat Lampiran</a>' : '') + '</td>' +
                   '<td><span class="badge-pill ' + bCls + '">' + escapeHtml(l.status_approval) + '</span></td>' +
                   '<td>' + (l.status_approval === 'Pending'
-                    ? '<div class="flex gap-1.5"><button data-app-leave="' + escapeHtml(l.pengajuan_id) + '" data-dec="Approved" class="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700">Approve</button><button data-app-leave="' + escapeHtml(l.pengajuan_id) + '" data-dec="Rejected" class="rounded-lg bg-red-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-red-700">Reject</button></div>'
+                    ? '<div class="flex gap-1.5"><button type="button" data-app-leave="' + escapeHtml(l.pengajuan_id) + '" data-dec="Approved" class="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700">Approve</button><button type="button" data-app-leave="' + escapeHtml(l.pengajuan_id) + '" data-dec="Rejected" class="rounded-lg bg-red-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-red-700">Reject</button></div>'
                     : '<span class="text-slate-400">Selesai</span>') + '</td>' +
                 '</tr>'
               );
@@ -1486,7 +1508,7 @@ function renderAdminApprovals() {
                   '<td class="font-bold text-emerald-700">' + escapeHtml(comp) + '</td>' +
                   '<td><span class="badge-pill ' + bCls + '">' + escapeHtml(o.status_approval) + '</span></td>' +
                   '<td>' + (o.status_approval === 'Pending'
-                    ? '<div class="flex gap-1.5"><button data-app-ot="' + escapeHtml(o.lembur_id) + '" data-dec="Approved" class="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700">Approve</button><button data-app-ot="' + escapeHtml(o.lembur_id) + '" data-dec="Rejected" class="rounded-lg bg-red-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-red-700">Reject</button></div>'
+                    ? '<div class="flex gap-1.5"><button type="button" data-app-ot="' + escapeHtml(o.lembur_id) + '" data-dec="Approved" class="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700">Approve</button><button type="button" data-app-ot="' + escapeHtml(o.lembur_id) + '" data-dec="Rejected" class="rounded-lg bg-red-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-red-700">Reject</button></div>'
                     : '<span class="text-slate-400">Selesai</span>') + '</td>' +
                 '</tr>'
               );
@@ -1582,9 +1604,9 @@ function renderAdminAttendance() {
             '<td><div class="font-bold">' + escapeHtml(formatDateID(r.tanggal)) + '</div><div class="text-[10px] text-slate-400">' + escapeHtml(r.hari + ' • ' + r.status_hari) + '</div></td>' +
             '<td><div class="font-bold text-slate-800">' + escapeHtml(r.nama_lengkap) + '</div><div class="text-[10px] text-slate-400">' + escapeHtml(r.kategori_jadwal) + '</div></td>' +
             '<td>' + escapeHtml(r.shift) + '</td>' +
-            '<td><strong>' + escapeHtml(r.jam_masuk || '-') + '</strong>' + (r.foto_masuk ? ' <button data-view-img="' + escapeHtml(r.foto_masuk) + '" class="text-[10px] font-bold text-brand underline">Foto</button>' : '') + (Number(r.menit_terlambat) > 0 ? '<div class="text-[10px] text-red-600">Telat ' + r.menit_terlambat + ' mnt</div>' : '') + '</td>' +
-            '<td><strong>' + escapeHtml(r.jam_absen_tengah || '-') + '</strong>' + (r.foto_tengah ? ' <button data-view-img="' + escapeHtml(r.foto_tengah) + '" class="text-[10px] font-bold text-brand underline">Foto</button>' : '') + '<div class="text-[10px] text-slate-400">' + escapeHtml(r.status_absen_tengah) + '</div></td>' +
-            '<td><strong>' + escapeHtml(r.jam_pulang || '-') + '</strong>' + (r.foto_pulang ? ' <button data-view-img="' + escapeHtml(r.foto_pulang) + '" class="text-[10px] font-bold text-brand underline">Foto</button>' : '') + '<div class="text-[10px] text-slate-400">' + escapeHtml(r.total_durasi_kerja || 0) + ' mnt</div></td>' +
+            '<td><strong>' + escapeHtml(r.jam_masuk || '-') + '</strong>' + (r.foto_masuk ? ' <button type="button" data-view-img="' + escapeHtml(r.foto_masuk) + '" class="text-[10px] font-bold text-brand underline">Foto</button>' : '') + (Number(r.menit_terlambat) > 0 ? '<div class="text-[10px] text-red-600">Telat ' + r.menit_terlambat + ' mnt</div>' : '') + '</td>' +
+            '<td><strong>' + escapeHtml(r.jam_absen_tengah || '-') + '</strong>' + (r.foto_tengah ? ' <button type="button" data-view-img="' + escapeHtml(r.foto_tengah) + '" class="text-[10px] font-bold text-brand underline">Foto</button>' : '') + '<div class="text-[10px] text-slate-400">' + escapeHtml(r.status_absen_tengah) + '</div></td>' +
+            '<td><strong>' + escapeHtml(r.jam_pulang || '-') + '</strong>' + (r.foto_pulang ? ' <button type="button" data-view-img="' + escapeHtml(r.foto_pulang) + '" class="text-[10px] font-bold text-brand underline">Foto</button>' : '') + '<div class="text-[10px] text-slate-400">' + escapeHtml(r.total_durasi_kerja || 0) + ' mnt</div></td>' +
             '<td><div class="text-[11px] font-semibold">' + escapeHtml(r.status_radius_masuk) + '</div>' + (r.alasan_masuk ? '<div class="text-[10px] text-amber-700">' + escapeHtml(r.alasan_masuk) + '</div>' : '') + '</td>' +
             '<td>' + (denda > 0 ? '<div class="font-bold text-red-600">' + formatRupiah(denda) + '</div>' : '<span class="text-slate-400">Rp 0</span>') + (Number(r.potong_cuti_absen_tengah) === 1 ? '<div class="text-[10px] font-bold text-amber-700">Potong 1 Cuti</div>' : '') + '</td>' +
           '</tr>'
@@ -1636,7 +1658,7 @@ function renderAdminUsers() {
               '<td><div>Tahunan: <strong>' + escapeHtml(u.sisa_cuti_tahunan) + ' hr</strong></div><div class="text-[10px] text-slate-500">Istirahat Pjg: ' + escapeHtml(u.hak_istirahat_panjang) + ' hr | OT Office: ' + escapeHtml(u.saldo_menit_overtime_office || 0) + ' mnt</div></td>' +
               '<td><div class="font-bold">' + formatRupiah(Number(u.gaji_pokok || 0) + Number(u.tunjangan_tetap || 0)) + '</div><div class="text-[10px] text-slate-400">Makan: ' + formatRupiah(u.uang_makan_harian) + '/hr</div></td>' +
               '<td><span class="badge-pill ' + (u.status_akun === 'Aktif' ? 'badge-approved' : 'badge-rejected') + '">' + escapeHtml(u.status_akun) + '</span></td>' +
-              '<td><div class="flex gap-1.5"><button data-edit-user="' + idx + '" class="rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-bold hover:bg-slate-50">Edit</button><button data-del-user="' + escapeHtml(u.user_id) + '" class="rounded-lg bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-700 hover:bg-red-100">Nonaktif</button></div></td>' +
+              '<td><div class="flex gap-1.5"><button type="button" data-edit-user="' + idx + '" class="rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-bold hover:bg-slate-50">Edit</button><button type="button" data-del-user="' + escapeHtml(u.user_id) + '" class="rounded-lg bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-700 hover:bg-red-100">Nonaktif</button></div></td>' +
             '</tr>'
           );
         }).join('') +
@@ -1680,28 +1702,34 @@ function openUserFormModal(u) {
       '</div>' +
       '<div><label class="mb-1 block text-xs font-bold text-slate-600">Nama Lengkap</label><input id="ufName" type="text" required value="' + escapeHtml(isEdit ? u.nama_lengkap : '') + '" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" /></div>' +
       '<div class="grid grid-cols-2 gap-3">' +
-        '<div><label class="mb-1 block text-xs font-bold text-slate-600">Divisi</label><select id="ufDivisi" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs">' + DIVISI_LIST.map(function (d) { return '<option value="' + escapeHtml(d) + '" ' + (isEdit && u.divisi === d ? 'selected' : '') + '>' + escapeHtml(d) + '</option>'; }).join('') + '</select></div>' +
-        '<div><label class="mb-1 block text-xs font-bold text-slate-600">Kategori Jadwal</label><select id="ufKat" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs">' + KATEGORI_JADWAL_LIST.map(function (k) { return '<option value="' + escapeHtml(k) + '" ' + (isEdit && u.kategori_jadwal === k ? 'selected' : '') + '>' + escapeHtml(k) + '</option>'; }).join('') + '</select></div>' +
+        '<div><label class="mb-1 block text-xs font-bold text-slate-600">Divisi</label><select id="ufDivisi" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs">' +
+          DIVISI_LIST.map(function (d) { return '<option value="' + escapeHtml(d) + '" ' + (isEdit && u.divisi === d ? 'selected' : '') + '>' + escapeHtml(d) + '</option>'; }).join('') +
+        '</select></div>' +
+        '<div><label class="mb-1 block text-xs font-bold text-slate-600">Kategori Jadwal</label><select id="ufKat" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs">' +
+          KATEGORI_JADWAL_LIST.map(function (k) { return '<option value="' + escapeHtml(k) + '" ' + (isEdit && u.kategori_jadwal === k ? 'selected' : '') + '>' + escapeHtml(k) + '</option>'; }).join('') +
+        '</select></div>' +
       '</div>' +
-      '<div class="grid grid-cols-3 gap-3">' +
-        '<div><label class="mb-1 block text-xs font-bold text-slate-600">Jabatan</label><input id="ufJab" type="text" required value="' + escapeHtml(isEdit ? u.jabatan : 'Staff') + '" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" /></div>' +
-        '<div><label class="mb-1 block text-xs font-bold text-slate-600">Role</label><select id="ufRole" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"><option value="karyawan" ' + (!isEdit || u.role === 'karyawan' ? 'selected' : '') + '>Karyawan</option><option value="admin" ' + (isEdit && u.role === 'admin' ? 'selected' : '') + '>Admin</option></select></div>' +
-        '<div><label class="mb-1 block text-xs font-bold text-slate-600">Mulai Kerja</label><input id="ufStart" type="date" required value="' + escapeHtml(isEdit ? u.tanggal_mulai_kerja : today) + '" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" /></div>' +
+      '<div class="grid grid-cols-2 gap-3">' +
+        '<div><label class="mb-1 block text-xs font-bold text-slate-600">Jabatan</label><input id="ufJabatan" type="text" required value="' + escapeHtml(isEdit ? u.jabatan : 'Operator') + '" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" /></div>' +
+        '<div><label class="mb-1 block text-xs font-bold text-slate-600">Role Sistem</label><select id="ufRole" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"><option value="karyawan" ' + (!isEdit || u.role === 'karyawan' ? 'selected' : '') + '>Karyawan</option><option value="admin" ' + (isEdit && u.role === 'admin' ? 'selected' : '') + '>Admin</option></select></div>' +
       '</div>' +
-      '<div class="grid grid-cols-3 gap-3">' +
-        '<div><label class="mb-1 block text-xs font-bold text-slate-600">Gaji Pokok (Rp)</label><input id="ufGapok" type="number" value="' + escapeHtml(isEdit ? u.gaji_pokok : 4500000) + '" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" /></div>' +
-        '<div><label class="mb-1 block text-xs font-bold text-slate-600">Tunj. Tetap (Rp)</label><input id="ufTunj" type="number" value="' + escapeHtml(isEdit ? u.tunjangan_tetap : 1000000) + '" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" /></div>' +
-        '<div><label class="mb-1 block text-xs font-bold text-slate-600">Uang Makan/Hr</label><input id="ufMakan" type="number" value="' + escapeHtml(isEdit ? u.uang_makan_harian : 35000) + '" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" /></div>' +
-      '</div>' +
-      '<div class="grid grid-cols-3 gap-3">' +
-        '<div><label class="mb-1 block text-xs font-bold text-slate-600">Sisa Cuti (Hr)</label><input id="ufCuti" type="number" value="' + escapeHtml(isEdit ? u.sisa_cuti_tahunan : 12) + '" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" /></div>' +
-        '<div><label class="mb-1 block text-xs font-bold text-slate-600">Istirahat Pjg</label><input id="ufPjg" type="number" value="' + escapeHtml(isEdit ? u.hak_istirahat_panjang : 0) + '" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" /></div>' +
+      '<div class="grid grid-cols-2 gap-3">' +
+        '<div><label class="mb-1 block text-xs font-bold text-slate-600">Tanggal Mulai Kerja</label><input id="ufStart" type="date" required value="' + escapeHtml(isEdit ? u.tanggal_mulai_kerja : today) + '" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" /></div>' +
         '<div><label class="mb-1 block text-xs font-bold text-slate-600">Status Akun</label><select id="ufStatus" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"><option value="Aktif" ' + (!isEdit || u.status_akun === 'Aktif' ? 'selected' : '') + '>Aktif</option><option value="Nonaktif" ' + (isEdit && u.status_akun === 'Nonaktif' ? 'selected' : '') + '>Nonaktif</option></select></div>' +
       '</div>' +
-      '<button type="submit" class="w-full rounded-xl bg-brand py-3 text-sm font-extrabold text-white hover:bg-brand-dark">' + (isEdit ? 'Simpan Perubahan' : 'Tambah Karyawan') + '</button>' +
+      '<div class="grid grid-cols-3 gap-2">' +
+        '<div><label class="mb-1 block text-[11px] font-bold text-slate-600">Gaji Pokok</label><input id="ufGaji" type="number" required value="' + (isEdit ? Number(u.gaji_pokok || 0) : 4500000) + '" class="w-full rounded-xl border border-slate-200 px-2.5 py-2 text-xs" /></div>' +
+        '<div><label class="mb-1 block text-[11px] font-bold text-slate-600">Tunjangan Tetap</label><input id="ufTunj" type="number" required value="' + (isEdit ? Number(u.tunjangan_tetap || 0) : 500000) + '" class="w-full rounded-xl border border-slate-200 px-2.5 py-2 text-xs" /></div>' +
+        '<div><label class="mb-1 block text-[11px] font-bold text-slate-600">Uang Makan / Hr</label><input id="ufMakan" type="number" required value="' + (isEdit ? Number(u.uang_makan_harian || 0) : 35000) + '" class="w-full rounded-xl border border-slate-200 px-2.5 py-2 text-xs" /></div>' +
+      '</div>' +
+      '<div class="grid grid-cols-2 gap-3">' +
+        '<div><label class="mb-1 block text-xs font-bold text-slate-600">Sisa Cuti Tahunan (Hari)</label><input id="ufCuti" type="number" value="' + (isEdit ? Number(u.sisa_cuti_tahunan || 0) : 12) + '" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" /></div>' +
+        '<div><label class="mb-1 block text-xs font-bold text-slate-600">Hak Istirahat Panjang (Hari)</label><input id="ufIstirahat" type="number" value="' + (isEdit ? Number(u.hak_istirahat_panjang || 0) : 0) + '" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" /></div>' +
+      '</div>' +
+      '<button type="submit" class="w-full rounded-xl bg-brand py-3 text-sm font-extrabold text-white hover:bg-brand-dark">Simpan Data Karyawan</button>' +
     '</form>';
 
-  openModal(isEdit ? 'Edit Data Karyawan' : 'Tambah Karyawan Baru', html, true);
+  openModal(isEdit ? 'Edit Karyawan: ' + u.nama_lengkap : 'Tambah Karyawan Baru', html, true);
 
   document.getElementById('userForm').addEventListener('submit', async function (e) {
     e.preventDefault();
@@ -1713,15 +1741,15 @@ function openUserFormModal(u) {
         nama_lengkap: document.getElementById('ufName').value.trim(),
         divisi: document.getElementById('ufDivisi').value,
         kategori_jadwal: document.getElementById('ufKat').value,
-        jabatan: document.getElementById('ufJab').value.trim(),
+        jabatan: document.getElementById('ufJabatan').value.trim(),
         role: document.getElementById('ufRole').value,
         tanggal_mulai_kerja: document.getElementById('ufStart').value,
-        gaji_pokok: document.getElementById('ufGapok').value,
+        status_akun: document.getElementById('ufStatus').value,
+        gaji_pokok: document.getElementById('ufGaji').value,
         tunjangan_tetap: document.getElementById('ufTunj').value,
         uang_makan_harian: document.getElementById('ufMakan').value,
         sisa_cuti_tahunan: document.getElementById('ufCuti').value,
-        hak_istirahat_panjang: document.getElementById('ufPjg').value,
-        status_akun: document.getElementById('ufStatus').value
+        hak_istirahat_panjang: document.getElementById('ufIstirahat').value
       }, 'Menyimpan data karyawan...');
       closeModal();
       showToast(res.message, 'success');
@@ -1734,19 +1762,21 @@ function openUserFormModal(u) {
 
 function renderAdminHolidays() {
   var holidays = STATE.dashboard.holidays || [];
+  var today = STATE.dashboard.today.tanggal;
+
   var html =
-    '<div class="grid grid-cols-1 gap-5 lg:grid-cols-3">' +
-      '<form id="holidayForm" class="rounded-2xl bg-white p-5 shadow-xs space-y-3 h-fit">' +
-        '<h3 class="text-sm font-extrabold text-slate-800">Tambah / Edit Hari Libur</h3>' +
-        '<div><label class="mb-1 block text-xs font-bold text-slate-600">Tanggal</label><input id="hlDate" type="date" required class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" /></div>' +
-        '<div><label class="mb-1 block text-xs font-bold text-slate-600">Jenis Libur</label><select id="hlType" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"><option value="Libur Nasional">Libur Nasional</option><option value="Cuti Bersama">Cuti Bersama (Tidak Potong Cuti)</option></select></div>' +
-        '<div><label class="mb-1 block text-xs font-bold text-slate-600">Keterangan</label><input id="hlDesc" type="text" required placeholder="Contoh: Hari Raya Idul Fitri" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" /></div>' +
-        '<button type="submit" class="w-full rounded-xl bg-brand py-2.5 text-xs font-bold text-white hover:bg-brand-dark">Simpan Hari Libur</button>' +
+    '<div class="grid grid-cols-1 gap-6 lg:grid-cols-3">' +
+      '<form id="holidayForm" class="space-y-3 rounded-2xl bg-white p-5 shadow-xs">' +
+        '<h3 class="text-sm font-extrabold text-slate-800">Tambah / Perbarui Hari Libur</h3>' +
+        '<div><label class="mb-1 block text-xs font-bold text-slate-600">Tanggal</label><input id="holDate" type="date" value="' + today + '" required class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" /></div>' +
+        '<div><label class="mb-1 block text-xs font-bold text-slate-600">Jenis Libur</label><select id="holType" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"><option value="Libur Nasional">Libur Nasional</option><option value="Cuti Bersama">Cuti Bersama (Tidak Potong Cuti Tahunan)</option></select></div>' +
+        '<div><label class="mb-1 block text-xs font-bold text-slate-600">Keterangan Libur</label><input id="holDesc" type="text" required placeholder="Contoh: Hari Raya Idul Fitri 1448 H" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" /></div>' +
+        '<button type="submit" class="w-full rounded-xl bg-brand py-2.5 text-xs font-bold text-white hover:bg-brand-dark">Simpan ke Kalender</button>' +
       '</form>' +
 
-      '<div class="lg:col-span-2 rounded-2xl bg-white p-5 shadow-xs">' +
+      '<div class="rounded-2xl bg-white p-5 shadow-xs lg:col-span-2 overflow-x-auto">' +
         '<h3 class="mb-3 text-sm font-extrabold text-slate-800">Daftar Libur Nasional &amp; Cuti Bersama</h3>' +
-        '<div class="overflow-x-auto"><table class="tx-table"><thead><tr><th>Tanggal</th><th>Keterangan</th><th>Jenis</th><th>Aksi</th></tr></thead><tbody>' +
+        '<table class="tx-table"><thead><tr><th>Tanggal</th><th>Keterangan</th><th>Jenis</th><th>Aksi</th></tr></thead><tbody>' +
         (holidays.length === 0
           ? '<tr><td colspan="4" class="text-center text-slate-400">Belum ada data libur.</td></tr>'
           : holidays.map(function (h) {
@@ -1755,11 +1785,11 @@ function renderAdminHolidays() {
                   '<td class="font-bold">' + escapeHtml(formatDateID(h.tanggal)) + '</td>' +
                   '<td>' + escapeHtml(h.keterangan_libur) + '</td>' +
                   '<td><span class="badge-pill ' + (h.jenis_libur === 'Cuti Bersama' ? 'bg-amber-100 text-amber-800' : 'bg-red-100 text-brand') + '">' + escapeHtml(h.jenis_libur) + '</span></td>' +
-                  '<td><button data-del-hl="' + escapeHtml(h.libur_id) + '" class="rounded-lg bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-700 hover:bg-red-100">Hapus</button></td>' +
+                  '<td><button type="button" data-del-hol="' + escapeHtml(h.libur_id) + '" class="rounded-lg bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-700 hover:bg-red-100">Hapus</button></td>' +
                 '</tr>'
               );
             }).join('')) +
-        '</tbody></table></div>' +
+        '</tbody></table>' +
       '</div>' +
     '</div>';
 
@@ -1770,9 +1800,9 @@ function renderAdminHolidays() {
     try {
       var res = await apiCall('saveHoliday', {
         admin_id: STATE.user.user_id,
-        tanggal: document.getElementById('hlDate').value,
-        jenis_libur: document.getElementById('hlType').value,
-        keterangan_libur: document.getElementById('hlDesc').value.trim()
+        tanggal: document.getElementById('holDate').value,
+        jenis_libur: document.getElementById('holType').value,
+        keterangan_libur: document.getElementById('holDesc').value.trim()
       }, 'Menyimpan hari libur...');
       showToast(res.message, 'success');
       await refreshDashboard(STATE.user.user_id);
@@ -1781,10 +1811,10 @@ function renderAdminHolidays() {
     }
   });
 
-  document.querySelectorAll('[data-del-hl]').forEach(function (b) {
+  document.querySelectorAll('[data-del-hol]').forEach(function (b) {
     b.addEventListener('click', async function () {
       try {
-        var res = await apiCall('deleteHoliday', { admin_id: STATE.user.user_id, libur_id: b.getAttribute('data-del-hl') }, 'Menghapus...');
+        var res = await apiCall('deleteHoliday', { admin_id: STATE.user.user_id, libur_id: b.getAttribute('data-del-hol') }, 'Menghapus...');
         showToast(res.message, 'success');
         await refreshDashboard(STATE.user.user_id);
       } catch (err) {
@@ -1795,27 +1825,37 @@ function renderAdminHolidays() {
 }
 
 function renderAdminOfficeMap() {
-  var off = STATE.dashboard.office || { nama_perusahaan: '', alamat_perusahaan: '', kontak_perusahaan: '', latitude: -2.2099, longitude: 113.9191, radius_meter: 150 };
+  var off = STATE.dashboard.office || {
+    nama_perusahaan: 'PT TalentaX Nusantara',
+    alamat_perusahaan: '',
+    kontak_perusahaan: '',
+    latitude: -2.2099,
+    longitude: 113.9191,
+    radius_meter: 150
+  };
+
   var html =
-    '<div class="grid grid-cols-1 gap-5 lg:grid-cols-5">' +
-      '<form id="officeForm" class="lg:col-span-2 rounded-2xl bg-white p-5 shadow-xs space-y-3 h-fit">' +
-        '<h3 class="text-sm font-extrabold text-slate-800">Identitas Kop Surat &amp; Geofencing</h3>' +
-        '<div><label class="mb-1 block text-xs font-bold text-slate-600">Nama Perusahaan</label><input id="ofName" type="text" required value="' + escapeHtml(off.nama_perusahaan) + '" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" /></div>' +
-        '<div><label class="mb-1 block text-xs font-bold text-slate-600">Alamat Perusahaan</label><textarea id="ofAddr" rows="2" required class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs">' + escapeHtml(off.alamat_perusahaan) + '</textarea></div>' +
-        '<div><label class="mb-1 block text-xs font-bold text-slate-600">Kontak Perusahaan (Telp / Email)</label><input id="ofContact" type="text" required value="' + escapeHtml(off.kontak_perusahaan) + '" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" /></div>' +
+    '<div class="grid grid-cols-1 gap-6 lg:grid-cols-2">' +
+      '<form id="officeSettingsForm" class="space-y-3 rounded-2xl bg-white p-5 shadow-xs">' +
+        '<h3 class="text-sm font-extrabold text-slate-800">Identitas Kop Surat &amp; Geofencing Kantor</h3>' +
+        '<div><label class="mb-1 block text-xs font-bold text-slate-600">Nama Perusahaan (Kop PDF)</label><input id="offName" type="text" required value="' + escapeHtml(off.nama_perusahaan) + '" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" /></div>' +
+        '<div><label class="mb-1 block text-xs font-bold text-slate-600">Alamat Lengkap Perusahaan</label><textarea id="offAddr" rows="2" required class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs">' + escapeHtml(off.alamat_perusahaan) + '</textarea></div>' +
+        '<div><label class="mb-1 block text-xs font-bold text-slate-600">Kontak / Email / Telepon</label><input id="offContact" type="text" required value="' + escapeHtml(off.kontak_perusahaan) + '" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" /></div>' +
         '<div class="grid grid-cols-3 gap-2">' +
-          '<div><label class="mb-1 block text-[11px] font-bold text-slate-600">Latitude</label><input id="ofLat" type="number" step="any" required value="' + escapeHtml(off.latitude) + '" class="w-full rounded-xl border border-slate-200 px-2.5 py-2 text-xs" /></div>' +
-          '<div><label class="mb-1 block text-[11px] font-bold text-slate-600">Longitude</label><input id="ofLng" type="number" step="any" required value="' + escapeHtml(off.longitude) + '" class="w-full rounded-xl border border-slate-200 px-2.5 py-2 text-xs" /></div>' +
-          '<div><label class="mb-1 block text-[11px] font-bold text-slate-600">Radius (m)</label><input id="ofRad" type="number" min="10" required value="' + escapeHtml(off.radius_meter) + '" class="w-full rounded-xl border border-slate-200 px-2.5 py-2 text-xs" /></div>' +
+          '<div><label class="mb-1 block text-[11px] font-bold text-slate-600">Latitude</label><input id="offLat" type="number" step="any" required value="' + off.latitude + '" class="w-full rounded-xl border border-slate-200 px-2.5 py-2 text-xs" /></div>' +
+          '<div><label class="mb-1 block text-[11px] font-bold text-slate-600">Longitude</label><input id="offLng" type="number" step="any" required value="' + off.longitude + '" class="w-full rounded-xl border border-slate-200 px-2.5 py-2 text-xs" /></div>' +
+          '<div><label class="mb-1 block text-[11px] font-bold text-slate-600">Radius (Meter)</label><input id="offRad" type="number" min="10" required value="' + off.radius_meter + '" class="w-full rounded-xl border border-slate-200 px-2.5 py-2 text-xs" /></div>' +
         '</div>' +
-        '<button type="submit" class="w-full rounded-xl bg-brand py-3 text-xs font-extrabold text-white hover:bg-brand-dark">Simpan Pengaturan Kantor</button>' +
+        '<div class="flex gap-2 pt-2">' +
+          '<button type="button" id="useMyLocationAdminBtn" class="rounded-xl border border-slate-300 px-3 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50">📍 Pakai Lokasi Saya</button>' +
+          '<button type="submit" class="flex-1 rounded-xl bg-brand py-2.5 text-xs font-extrabold text-white hover:bg-brand-dark">Simpan Pengaturan Kantor</button>' +
+        '</div>' +
       '</form>' +
-      '<div class="lg:col-span-3 rounded-2xl bg-white p-5 shadow-xs">' +
-        '<div class="mb-2 flex items-center justify-between">' +
-          '<h3 class="text-sm font-extrabold text-slate-800">Peta Interaktif Titik Kantor (Klik / Geser Marker)</h3>' +
-          '<button type="button" id="ofUseMyLocBtn" class="text-xs font-bold text-brand hover:underline">📍 Gunakan Lokasi Saya</button>' +
-        '</div>' +
-        '<div id="adminOfficeMap" class="h-[420px] w-full rounded-2xl border border-slate-200"></div>' +
+
+      '<div class="rounded-2xl bg-white p-5 shadow-xs">' +
+        '<h3 class="mb-2 text-sm font-extrabold text-slate-800">Peta Interaktif Titik &amp; Radius Absensi</h3>' +
+        '<p class="mb-3 text-xs text-slate-500">Klik pada peta atau seret pin merah untuk mengubah titik koordinat kantor.</p>' +
+        '<div id="adminOfficeMapCanvas" class="h-80 w-full rounded-2xl border border-slate-200"></div>' +
       '</div>' +
     '</div>';
 
@@ -1830,57 +1870,56 @@ function renderAdminOfficeMap() {
     var lng = Number(off.longitude || 113.9191);
     var rad = Number(off.radius_meter || 150);
 
-    STATE.adminMap = L.map('adminOfficeMap').setView([lat, lng], 16);
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution: '&copy; OpenStreetMap'
-    }).addTo(STATE.adminMap);
-
+    STATE.adminMap = L.map('adminOfficeMapCanvas').setView([lat, lng], 16);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OpenStreetMap' }).addTo(STATE.adminMap);
     STATE.adminMarker = L.marker([lat, lng], { draggable: true }).addTo(STATE.adminMap);
-    STATE.adminCircle = L.circle([lat, lng], { radius: rad, color: '#C82333', fillColor: '#C82333', fillOpacity: 0.14 }).addTo(STATE.adminMap);
+    STATE.adminCircle = L.circle([lat, lng], { radius: rad, color: '#C82333', fillColor: '#C82333', fillOpacity: 0.15 }).addTo(STATE.adminMap);
 
-    function updateCoords(newLat, newLng) {
-      var r = Number(document.getElementById('ofRad').value || 150);
-      document.getElementById('ofLat').value = Number(newLat).toFixed(6);
-      document.getElementById('ofLng').value = Number(newLng).toFixed(6);
+    function syncMapCoords(newLat, newLng) {
+      document.getElementById('offLat').value = Number(newLat).toFixed(6);
+      document.getElementById('offLng').value = Number(newLng).toFixed(6);
       STATE.adminMarker.setLatLng([newLat, newLng]);
       STATE.adminCircle.setLatLng([newLat, newLng]);
-      STATE.adminCircle.setRadius(r);
     }
 
     STATE.adminMarker.on('dragend', function (e) {
-      var pos = e.target.getLatLng();
-      updateCoords(pos.lat, pos.lng);
+      var p = e.target.getLatLng();
+      syncMapCoords(p.lat, p.lng);
     });
-
     STATE.adminMap.on('click', function (e) {
-      updateCoords(e.latlng.lat, e.latlng.lng);
+      syncMapCoords(e.latlng.lat, e.latlng.lng);
     });
-
-    document.getElementById('ofRad').addEventListener('input', function () {
-      var r = Number(this.value || 150);
-      if (STATE.adminCircle) STATE.adminCircle.setRadius(r);
+    document.getElementById('offRad').addEventListener('input', function (e) {
+      STATE.adminCircle.setRadius(Number(e.target.value || 150));
     });
+  }, 100);
 
-    document.getElementById('ofUseMyLocBtn').addEventListener('click', function () {
-      if (!navigator.geolocation) return;
-      navigator.geolocation.getCurrentPosition(function (pos) {
-        updateCoords(pos.coords.latitude, pos.coords.longitude);
-        STATE.adminMap.setView([pos.coords.latitude, pos.coords.longitude], 16);
-      });
+  document.getElementById('useMyLocationAdminBtn').addEventListener('click', function () {
+    if (!navigator.geolocation) return;
+    navigator.geolocation.getCurrentPosition(function (pos) {
+      var la = pos.coords.latitude;
+      var ln = pos.coords.longitude;
+      document.getElementById('offLat').value = la.toFixed(6);
+      document.getElementById('offLng').value = ln.toFixed(6);
+      if (STATE.adminMap) {
+        STATE.adminMap.setView([la, ln], 17);
+        STATE.adminMarker.setLatLng([la, ln]);
+        STATE.adminCircle.setLatLng([la, ln]);
+      }
     });
-  }, 120);
+  });
 
-  document.getElementById('officeForm').addEventListener('submit', async function (e) {
+  document.getElementById('officeSettingsForm').addEventListener('submit', async function (e) {
     e.preventDefault();
     try {
       var res = await apiCall('saveOfficeSettings', {
         admin_id: STATE.user.user_id,
-        nama_perusahaan: document.getElementById('ofName').value.trim(),
-        alamat_perusahaan: document.getElementById('ofAddr').value.trim(),
-        kontak_perusahaan: document.getElementById('ofContact').value.trim(),
-        latitude: Number(document.getElementById('ofLat').value),
-        longitude: Number(document.getElementById('ofLng').value),
-        radius_meter: Number(document.getElementById('ofRad').value)
+        nama_perusahaan: document.getElementById('offName').value.trim(),
+        alamat_perusahaan: document.getElementById('offAddr').value.trim(),
+        kontak_perusahaan: document.getElementById('offContact').value.trim(),
+        latitude: Number(document.getElementById('offLat').value),
+        longitude: Number(document.getElementById('offLng').value),
+        radius_meter: Number(document.getElementById('offRad').value)
       }, 'Menyimpan pengaturan kantor...');
       showToast(res.message, 'success');
       await refreshDashboard(STATE.user.user_id);
@@ -1897,35 +1936,32 @@ function renderAdminPayroll() {
 
   var html =
     '<div class="space-y-5">' +
-      '<div class="flex flex-wrap items-end justify-between gap-4 rounded-2xl bg-white p-5 shadow-xs">' +
-        '<div>' +
-          '<h3 class="text-sm font-extrabold text-slate-800">Kalkulator Payroll Otomatis (UU No. 27/2026 &amp; BPJS)</h3>' +
-          '<p class="text-xs text-slate-500">BPJS Kesehatan 1% (max Rp 12 jt) • JHT 2% (tanpa batas) • JP 1% (max Rp 11.086.300) • Potong uang makan hari sakit &amp; denda absensi.</p>' +
+      '<div class="flex flex-wrap items-end justify-between gap-3 rounded-2xl bg-white p-5 shadow-xs">' +
+        '<div class="flex flex-wrap items-end gap-3">' +
+          '<div><label class="mb-1 block text-xs font-bold text-slate-600">Periode Payroll (YYYY-MM)</label><input id="payPeriode" type="month" value="' + currentPeriode + '" class="rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold" /></div>' +
+          '<div><label class="mb-1 block text-xs font-bold text-slate-600">Potongan Lain Default (Rp)</label><input id="payPotLain" type="number" value="0" class="rounded-xl border border-slate-200 px-3 py-2 text-xs" /></div>' +
+          '<button id="generatePayrollBtn" type="button" class="rounded-xl bg-brand px-4 py-2.5 text-xs font-extrabold text-white hover:bg-brand-dark">⚙️ Hitung &amp; Terbitkan Payroll Periode Ini</button>' +
         '</div>' +
-        '<div class="flex flex-wrap items-end gap-2">' +
-          '<div><label class="mb-1 block text-[11px] font-bold text-slate-500">Periode</label><input id="payPeriodeInput" type="month" value="' + currentPeriode + '" class="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold" /></div>' +
-          '<button id="generatePayrollBtn" type="button" class="rounded-xl bg-brand px-4 py-2.5 text-xs font-extrabold text-white hover:bg-brand-dark">⚡ Hitung &amp; Generate Payroll</button>' +
-        '</div>' +
+        '<div class="text-[11px] text-slate-500">BPJS Karyawan: Kes 1% (max 12 jt) • JHT 2% • JP 1% (max 11.086.300)</div>' +
       '</div>' +
 
       '<div class="rounded-2xl bg-white p-5 shadow-xs overflow-x-auto">' +
-        '<table class="tx-table"><thead><tr><th>Periode</th><th>Karyawan</th><th>Efektif / Sakit</th><th>Gapok + Tetap</th><th>Uang Makan</th><th>Lembur</th><th>Denda</th><th>BPJS (Kes+JHT+JP)</th><th>Gaji Bersih</th><th>Slip</th></tr></thead><tbody>' +
+        '<h3 class="mb-3 text-sm font-extrabold text-slate-800">Daftar Slip Gaji Terbit (' + payrolls.length + ')</h3>' +
+        '<table class="tx-table"><thead><tr><th>Periode</th><th>Karyawan</th><th>Hadir / Sakit</th><th>Bruto (GP+TT+Mkn+Lmb)</th><th>Potongan (Denda+BPJS+Lain)</th><th>Gaji Bersih (THP)</th><th>Slip PDF</th></tr></thead><tbody>' +
         (payrolls.length === 0
-          ? '<tr><td colspan="10" class="text-center text-slate-400">Belum ada data penggajian. Klik "Hitung &amp; Generate Payroll".</td></tr>'
+          ? '<tr><td colspan="7" class="text-center text-slate-400">Belum ada payroll yang dihitung. Pilih periode lalu klik Hitung Payroll.</td></tr>'
           : payrolls.map(function (p, idx) {
-              var totalBpjs = Number(p.pot_bpjs_kesehatan_1pct || 0) + Number(p.pot_bpjs_jht_2pct || 0) + Number(p.pot_bpjs_jp_1pct || 0);
+              var bruto = Number(p.gaji_pokok) + Number(p.tunjangan_tetap) + Number(p.total_uang_makan) + Number(p.total_upah_lembur);
+              var pot = Number(p.denda_absensi_rp) + Number(p.pot_bpjs_kesehatan_1pct) + Number(p.pot_bpjs_jht_2pct) + Number(p.pot_bpjs_jp_1pct) + Number(p.potongan_lain);
               return (
                 '<tr>' +
                   '<td class="font-bold">' + escapeHtml(p.periode) + '</td>' +
-                  '<td><div class="font-bold text-slate-800">' + escapeHtml(p.nama_lengkap) + '</div><div class="text-[10px] text-slate-400">' + escapeHtml(p.divisi) + '</div></td>' +
-                  '<td>' + escapeHtml(p.hari_kerja_efektif) + ' hr / <span class="text-red-600">' + escapeHtml(p.hari_sakit_potong_makan) + ' skt</span></td>' +
-                  '<td>' + formatRupiah(Number(p.gaji_pokok) + Number(p.tunjangan_tetap)) + '</td>' +
-                  '<td>' + formatRupiah(p.total_uang_makan) + '</td>' +
-                  '<td class="text-emerald-700 font-semibold">' + formatRupiah(p.total_upah_lembur) + '</td>' +
-                  '<td class="text-red-600">' + formatRupiah(p.denda_absensi_rp) + '</td>' +
-                  '<td><div>' + formatRupiah(totalBpjs) + '</div><div class="text-[10px] text-slate-400">Kes ' + formatRupiah(p.pot_bpjs_kesehatan_1pct) + ' | JHT ' + formatRupiah(p.pot_bpjs_jht_2pct) + ' | JP ' + formatRupiah(p.pot_bpjs_jp_1pct) + '</div></td>' +
+                  '<td><div class="font-bold text-slate-800">' + escapeHtml(p.nama_lengkap) + '</div><div class="text-[10px] text-slate-400">' + escapeHtml(p.divisi + ' • ' + p.jabatan) + '</div></td>' +
+                  '<td>' + escapeHtml(p.hari_kerja_efektif) + ' hr / <span class="text-amber-700">' + escapeHtml(p.hari_sakit_potong_makan) + ' sakit</span></td>' +
+                  '<td class="font-semibold text-slate-700">' + formatRupiah(bruto) + '</td>' +
+                  '<td class="font-semibold text-red-600">-' + formatRupiah(pot) + '</td>' +
                   '<td class="font-extrabold text-emerald-700">' + formatRupiah(p.total_gaji_bersih) + '</td>' +
-                  '<td><button data-admin-slip="' + idx + '" class="rounded-lg bg-slate-800 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-slate-900">PDF</button></td>' +
+                  '<td><button type="button" data-adm-payslip="' + idx + '" class="rounded-lg bg-slate-800 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-slate-900">PDF Kop</button></td>' +
                 '</tr>'
               );
             }).join('')) +
@@ -1936,13 +1972,18 @@ function renderAdminPayroll() {
   document.getElementById('adminMainContent').innerHTML = html;
 
   document.getElementById('generatePayrollBtn').addEventListener('click', async function () {
-    var periode = document.getElementById('payPeriodeInput').value;
-    if (!periode) return;
+    var periode = document.getElementById('payPeriode').value;
+    var potLain = Number(document.getElementById('payPotLain').value || 0);
+    if (!periode) {
+      showToast('Pilih periode payroll terlebih dahulu.', 'error');
+      return;
+    }
     try {
       var res = await apiCall('generatePayroll', {
         admin_id: STATE.user.user_id,
-        periode: periode
-      }, 'Menghitung payroll periode ' + periode + '...');
+        periode: periode,
+        potongan_lain: potLain
+      }, 'Menghitung payroll & BPJS periode ' + periode + '...');
       showToast(res.message, 'success');
       await refreshDashboard(STATE.user.user_id);
     } catch (err) {
@@ -1950,9 +1991,9 @@ function renderAdminPayroll() {
     }
   });
 
-  document.querySelectorAll('[data-admin-slip]').forEach(function (b) {
+  document.querySelectorAll('[data-adm-payslip]').forEach(function (b) {
     b.addEventListener('click', function () {
-      var p = payrolls[Number(b.getAttribute('data-admin-slip'))];
+      var p = payrolls[Number(b.getAttribute('data-adm-payslip'))];
       exportPayslipPDF(p, STATE.dashboard.office);
     });
   });
@@ -1961,25 +2002,22 @@ function renderAdminPayroll() {
 function renderAdminAnnouncements() {
   var list = STATE.dashboard.announcements || [];
   var html =
-    '<div class="grid grid-cols-1 gap-5 lg:grid-cols-3">' +
-      '<form id="annForm" class="rounded-2xl bg-white p-5 shadow-xs space-y-3 h-fit">' +
+    '<div class="grid grid-cols-1 gap-6 lg:grid-cols-3">' +
+      '<form id="annForm" class="space-y-3 rounded-2xl bg-white p-5 shadow-xs">' +
         '<h3 class="text-sm font-extrabold text-slate-800">Buat Pengumuman Baru</h3>' +
-        '<div><label class="mb-1 block text-xs font-bold text-slate-600">Judul</label><input id="annTitle" type="text" required class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" /></div>' +
+        '<div><label class="mb-1 block text-xs font-bold text-slate-600">Judul Pengumuman</label><input id="annTitle" type="text" required class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" /></div>' +
         '<div><label class="mb-1 block text-xs font-bold text-slate-600">Isi Pengumuman</label><textarea id="annBody" rows="4" required class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"></textarea></div>' +
         '<button type="submit" class="w-full rounded-xl bg-brand py-2.5 text-xs font-bold text-white hover:bg-brand-dark">Publikasikan</button>' +
       '</form>' +
-      '<div class="lg:col-span-2 space-y-3">' +
+
+      '<div class="space-y-3 lg:col-span-2">' +
         (list.length === 0
           ? '<div class="rounded-2xl bg-white p-6 text-center text-xs text-slate-400">Belum ada pengumuman.</div>'
           : list.map(function (a) {
               return (
-                '<div class="rounded-2xl bg-white p-4 shadow-xs flex items-start justify-between gap-4">' +
-                  '<div>' +
-                    '<h4 class="text-sm font-extrabold text-slate-800">' + escapeHtml(a.judul) + '</h4>' +
-                    '<p class="mt-1 text-xs text-slate-600">' + escapeHtml(a.isi) + '</p>' +
-                    '<p class="mt-2 text-[10px] text-slate-400">' + escapeHtml(formatDateID(a.tanggal)) + ' • ' + escapeHtml(a.pembuat) + '</p>' +
-                  '</div>' +
-                  '<button data-del-ann="' + escapeHtml(a.info_id) + '" class="shrink-0 rounded-lg bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-700 hover:bg-red-100">Hapus</button>' +
+                '<div class="flex items-start justify-between gap-4 rounded-2xl bg-white p-4 shadow-xs">' +
+                  '<div><h4 class="text-sm font-extrabold text-slate-800">' + escapeHtml(a.judul) + '</h4><p class="mt-1 text-xs text-slate-600">' + escapeHtml(a.isi) + '</p><p class="mt-2 text-[10px] text-slate-400">' + escapeHtml(formatDateID(a.tanggal) + ' • ' + a.pembuat) + '</p></div>' +
+                  '<button type="button" data-del-ann="' + escapeHtml(a.info_id) + '" class="rounded-lg bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-700 hover:bg-red-100">Hapus</button>' +
                 '</div>'
               );
             }).join('')) +
@@ -2016,218 +2054,168 @@ function renderAdminAnnouncements() {
   });
 }
 
-// ============================================================================
-// CETAK PDF KOP SURAT RESMI (jsPDF): SLIP GAJI & REKAP ABSENSI/LEMBUR
-// ============================================================================
+function drawCompanyLetterheadPDF(doc, office, docTitle) {
+  var pageW = doc.internal.pageSize.getWidth();
+  var companyName = (office && office.nama_perusahaan) || 'PT TalentaX Nusantara';
+  var address = (office && office.alamat_perusahaan) || 'Alamat Perusahaan';
+  var contact = (office && office.kontak_perusahaan) || 'Kontak Perusahaan';
 
-function drawCompanyLetterhead(doc, office, pageWidth) {
-  var nama = (office && office.nama_perusahaan) || 'PT TALENTAX NUSANTARA';
-  var alamat = (office && office.alamat_perusahaan) || '-';
-  var kontak = (office && office.kontak_perusahaan) || '-';
-
+  doc.setFillColor(200, 35, 51);
+  doc.rect(14, 12, 12, 12, 'F');
+  doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
+  doc.setFontSize(11);
+  doc.text('TX', 17, 19.5);
+
+  doc.setTextColor(30, 41, 59);
   doc.setFontSize(14);
-  doc.setTextColor(200, 35, 51);
-  doc.text(String(nama).toUpperCase(), pageWidth / 2, 16, { align: 'center' });
+  doc.text(companyName.toUpperCase(), 30, 16.5);
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9);
-  doc.setTextColor(71, 85, 105);
-  doc.text(String(alamat), pageWidth / 2, 22, { align: 'center' });
-  doc.text(String(kontak), pageWidth / 2, 27, { align: 'center' });
+  doc.setFontSize(8.5);
+  doc.setTextColor(100, 116, 139);
+  doc.text(address, 30, 21);
+  doc.text(contact, 30, 25);
 
   doc.setDrawColor(200, 35, 51);
   doc.setLineWidth(0.8);
-  doc.line(14, 31, pageWidth - 14, 31);
-  doc.setLineWidth(0.25);
-  doc.line(14, 32.3, pageWidth - 14, 32.3);
+  doc.line(14, 28, pageW - 14, 28);
+  doc.setLineWidth(0.2);
+  doc.line(14, 29.2, pageW - 14, 29.2);
+
+  doc.setTextColor(15, 23, 42);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(11.5);
+  doc.text(docTitle, pageW / 2, 36.5, { align: 'center' });
+
+  return 43;
 }
 
 function exportPayslipPDF(p, office) {
   if (!window.jspdf || !window.jspdf.jsPDF) {
-    showToast('Library jsPDF gagal dimuat.', 'error');
+    showToast('Library jsPDF belum termuat.', 'error');
     return;
   }
-  var doc = new window.jspdf.jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-  drawCompanyLetterhead(doc, office, 210);
+  var jsPDF = window.jspdf.jsPDF;
+  var doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  var y = drawCompanyLetterheadPDF(doc, office, 'SLIP GAJI KARYAWAN — PERIODE ' + p.periode);
 
-  doc.setTextColor(15, 23, 42);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(12);
-  doc.text('SLIP GAJI KARYAWAN', 105, 41, { align: 'center' });
-  doc.setFontSize(9.5);
-  doc.setFont('helvetica', 'normal');
-  doc.text('Periode Penggajian: ' + p.periode + '  |  ID: ' + p.gaji_id, 105, 46.5, { align: 'center' });
-
-  // Info Karyawan
-  doc.setDrawColor(226, 232, 240);
-  doc.rect(14, 52, 182, 24);
   doc.setFontSize(9);
-  doc.text('NIP / User ID : ' + p.user_id, 18, 58);
-  doc.text('Nama Lengkap  : ' + p.nama_lengkap, 18, 64);
-  doc.text('Divisi        : ' + p.divisi, 18, 70);
-  doc.text('Jabatan       : ' + p.jabatan, 112, 58);
-  doc.text('Hari Efektif  : ' + p.hari_kerja_efektif + ' hari', 112, 64);
-  doc.text('Hari Sakit    : ' + p.hari_sakit_potong_makan + ' hari (potong uang makan)', 112, 70);
+  doc.setFont('helvetica', 'normal');
+  doc.setTextColor(51, 65, 85);
 
-  // Rincian Penerimaan & Potongan
-  var y = 86;
+  doc.text('ID Karyawan   : ' + p.user_id, 14, y);
+  doc.text('Periode Gaji      : ' + p.periode, 120, y);
+  y += 5;
+  doc.text('Nama Lengkap : ' + p.nama_lengkap, 14, y);
+  doc.text('Hari Kerja Efektif : ' + p.hari_kerja_efektif + ' hari', 120, y);
+  y += 5;
+  doc.text('Divisi / Jabatan : ' + p.divisi + ' / ' + p.jabatan, 14, y);
+  doc.text('Sakit Pot. Makan : ' + p.hari_sakit_potong_makan + ' hari', 120, y);
+  y += 8;
+
+  doc.setFillColor(241, 245, 249);
+  doc.rect(14, y - 4, 88, 7, 'F');
+  doc.rect(108, y - 4, 88, 7, 'F');
   doc.setFont('helvetica', 'bold');
-  doc.setFillColor(248, 250, 252);
-  doc.rect(14, y - 5, 182, 7, 'F');
-  doc.text('KOMPONEN PENERIMAAN', 18, y);
-  doc.text('JUMLAH', 192, y, { align: 'right' });
+  doc.setTextColor(15, 23, 42);
+  doc.text('PENERIMAAN (EARNINGS)', 16, y);
+  doc.text('POTONGAN (DEDUCTIONS)', 110, y);
+  y += 7;
 
   doc.setFont('helvetica', 'normal');
   var earnings = [
     ['Gaji Pokok', formatRupiah(p.gaji_pokok)],
     ['Tunjangan Tetap', formatRupiah(p.tunjangan_tetap)],
-    ['Uang Makan (Setelah Potong Hari Sakit)', formatRupiah(p.total_uang_makan)],
-    ['Upah Lembur (UU No. 27 Tahun 2026)', formatRupiah(p.total_upah_lembur)]
+    ['Uang Makan (' + p.hari_kerja_efektif + ' hr)', formatRupiah(p.total_uang_makan)],
+    ['Upah Lembur (UU 27/2026)', formatRupiah(p.total_upah_lembur)]
   ];
-  y += 7;
-  earnings.forEach(function (row) {
-    doc.text(row[0], 18, y);
-    doc.text(row[1], 192, y, { align: 'right' });
-    y += 6.5;
-  });
-
-  var totalBruto = Number(p.gaji_pokok) + Number(p.tunjangan_tetap) + Number(p.total_uang_makan) + Number(p.total_upah_lembur);
-  doc.setFont('helvetica', 'bold');
-  doc.line(14, y - 2, 196, y - 2);
-  doc.text('Total Penerimaan Kotor', 18, y + 3);
-  doc.text(formatRupiah(totalBruto), 192, y + 3, { align: 'right' });
-
-  y += 14;
-  doc.setFillColor(254, 242, 242);
-  doc.rect(14, y - 5, 182, 7, 'F');
-  doc.text('KOMPONEN POTONGAN', 18, y);
-  doc.text('JUMLAH', 192, y, { align: 'right' });
-
-  doc.setFont('helvetica', 'normal');
   var deductions = [
-    ['Denda Absensi (Telat / Tidak Absen Masuk & Pulang)', formatRupiah(p.denda_absensi_rp)],
-    ['BPJS Kesehatan Karyawan (1% - Maks. Rp 12.000.000)', formatRupiah(p.pot_bpjs_kesehatan_1pct)],
-    ['BPJS Ketenagakerjaan - JHT (2%)', formatRupiah(p.pot_bpjs_jht_2pct)],
-    ['BPJS Ketenagakerjaan - JP (1% - Maks. Rp 11.086.300)', formatRupiah(p.pot_bpjs_jp_1pct)],
+    ['Denda Absensi', formatRupiah(p.denda_absensi_rp)],
+    ['BPJS Kesehatan (1%)', formatRupiah(p.pot_bpjs_kesehatan_1pct)],
+    ['BPJS JHT (2%)', formatRupiah(p.pot_bpjs_jht_2pct)],
+    ['BPJS JP (1%)', formatRupiah(p.pot_bpjs_jp_1pct)],
     ['Potongan Lainnya', formatRupiah(p.potongan_lain)]
   ];
-  y += 7;
-  deductions.forEach(function (row) {
-    doc.text(row[0], 18, y);
-    doc.text(row[1], 192, y, { align: 'right' });
-    y += 6.5;
-  });
 
-  var totalPot = Number(p.denda_absensi_rp) + Number(p.pot_bpjs_kesehatan_1pct) + Number(p.pot_bpjs_jht_2pct) + Number(p.pot_bpjs_jp_1pct) + Number(p.potongan_lain);
-  doc.setFont('helvetica', 'bold');
-  doc.line(14, y - 2, 196, y - 2);
-  doc.text('Total Potongan', 18, y + 3);
-  doc.text(formatRupiah(totalPot), 192, y + 3, { align: 'right' });
+  var maxRows = Math.max(earnings.length, deductions.length);
+  for (var i = 0; i < maxRows; i++) {
+    if (earnings[i]) {
+      doc.text(earnings[i][0], 16, y);
+      doc.text(earnings[i][1], 100, y, { align: 'right' });
+    }
+    if (deductions[i]) {
+      doc.text(deductions[i][0], 110, y);
+      doc.text(deductions[i][1], 194, y, { align: 'right' });
+    }
+    y += 5.5;
+  }
 
-  // Take Home Pay Box
-  y += 12;
+  y += 4;
   doc.setFillColor(200, 35, 51);
-  doc.rect(14, y, 182, 12, 'F');
+  doc.rect(14, y - 4.5, 182, 9, 'F');
   doc.setTextColor(255, 255, 255);
-  doc.setFontSize(11);
-  doc.text('TOTAL GAJI BERSIH (TAKE HOME PAY)', 18, y + 7.8);
-  doc.text(formatRupiah(p.total_gaji_bersih), 192, y + 7.8, { align: 'right' });
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10.5);
+  doc.text('TOTAL GAJI BERSIH (TAKE HOME PAY)', 18, y + 1.2);
+  doc.text(formatRupiah(p.total_gaji_bersih), 192, y + 1.2, { align: 'right' });
 
-  // Tanda Tangan
-  doc.setTextColor(71, 85, 105);
+  y += 18;
+  doc.setTextColor(100, 116, 139);
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
-  doc.text('Dokumen dicetak otomatis melalui TalentaX HRIS pada ' + new Date().toLocaleDateString('id-ID'), 14, y + 24);
-  doc.text('Penerima,', 35, y + 34, { align: 'center' });
-  doc.text('Disetujui HRD,', 165, y + 34, { align: 'center' });
-  doc.text('( ' + p.nama_lengkap + ' )', 35, y + 54, { align: 'center' });
-  doc.text('( Bagian HRD / Keuangan )', 165, y + 54, { align: 'center' });
+  doc.setFontSize(8);
+  doc.text('Dicetak secara otomatis oleh Sistem TalentaX HRIS pada ' + new Date().toLocaleDateString('id-ID'), 14, y);
+  doc.text('HRD / Finance Approval', 165, y + 12, { align: 'center' });
+  doc.line(142, y + 10, 188, y + 10);
 
-  doc.save('SlipGaji_' + p.user_id + '_' + p.periode + '.pdf');
+  doc.save('Slip_Gaji_' + p.user_id + '_' + p.periode + '.pdf');
 }
 
-function exportAttendanceRecapPDF(rows, overtimes, periodLabel, office) {
+function exportAttendanceRecapPDF(attRows, otRows, periodeLabel, office) {
   if (!window.jspdf || !window.jspdf.jsPDF) {
-    showToast('Library jsPDF gagal dimuat.', 'error');
+    showToast('Library jsPDF belum termuat.', 'error');
     return;
   }
-  var doc = new window.jspdf.jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
-  drawCompanyLetterhead(doc, office, 297);
+  var jsPDF = window.jspdf.jsPDF;
+  var doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  var y = drawCompanyLetterheadPDF(doc, office, 'REKAPITULASI ABSENSI & LEMBUR KARYAWAN (' + periodeLabel + ')');
 
-  doc.setTextColor(15, 23, 42);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(12);
-  doc.text('REKAPITULASI ABSENSI & LEMBUR KARYAWAN', 148.5, 40, { align: 'center' });
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9);
-  doc.text('Periode Laporan: ' + periodLabel, 148.5, 45.5, { align: 'center' });
-
-  var y = 53;
+  doc.setFillColor(241, 245, 249);
+  doc.rect(14, y - 4, 269, 7, 'F');
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8);
-  doc.setFillColor(241, 245, 249);
-  doc.rect(14, y - 4.5, 269, 6.5, 'F');
-  doc.text('Tanggal', 16, y);
-  doc.text('Nama Karyawan', 42, y);
-  doc.text('Kategori / Shift', 92, y);
-  doc.text('Masuk', 138, y);
-  doc.text('Tengah', 158, y);
-  doc.text('Pulang', 196, y);
-  doc.text('Telat', 216, y);
-  doc.text('Denda (Rp)', 236, y);
-  doc.text('Ket. Cuti', 262, y);
+  doc.setTextColor(15, 23, 42);
 
+  var cols = [16, 42, 86, 112, 136, 162, 188, 224, 255];
+  var headers = ['Tanggal', 'Nama Karyawan', 'Kategori', 'Shift', 'Masuk', 'Tengah', 'Pulang', 'Status / Radius', 'Denda'];
+  headers.forEach(function (h, i) { doc.text(h, cols[i], y); });
   y += 6;
+
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.5);
 
-  rows.forEach(function (r) {
+  attRows.forEach(function (r) {
     if (y > 188) {
       doc.addPage();
-      y = 20;
+      y = drawCompanyLetterheadPDF(doc, office, 'REKAPITULASI ABSENSI & LEMBUR (LANJUTAN)');
     }
     var denda = Number(r.denda_telat || 0) + Number(r.denda_tidak_absen_masuk || 0) + Number(r.denda_tidak_absen_pulang || 0);
-    doc.text(String(r.tanggal || '-'), 16, y);
-    doc.text(String(r.nama_lengkap || '-').slice(0, 26), 42, y);
-    doc.text((String(r.kategori_jadwal || '') + ' / ' + String(r.shift || '')).slice(0, 25), 92, y);
-    doc.text(String(r.jam_masuk || '-'), 138, y);
-    doc.text((String(r.jam_absen_tengah || '-') + ' (' + String(r.status_absen_tengah || '').slice(0, 10) + ')').slice(0, 20), 158, y);
-    doc.text(String(r.jam_pulang || '-'), 196, y);
-    doc.text(String(r.menit_terlambat || 0) + 'm', 216, y);
-    doc.text(formatRupiah(denda), 236, y);
-    doc.text(Number(r.potong_cuti_absen_tengah) === 1 ? '-1 Hari' : '-', 262, y);
-    y += 5.5;
+    doc.text(String(r.tanggal || '-'), cols[0], y);
+    doc.text(String(r.nama_lengkap || '-').slice(0, 24), cols[1], y);
+    doc.text(String(r.kategori_jadwal || '-').slice(0, 14), cols[2], y);
+    doc.text(String(r.shift || '-'), cols[3], y);
+    doc.text(String(r.jam_masuk || '-'), cols[4], y);
+    doc.text(String(r.jam_absen_tengah || '-'), cols[5], y);
+    doc.text(String(r.jam_pulang || '-'), cols[6], y);
+    doc.text(String(r.status_radius_masuk || '-').slice(0, 20), cols[7], y);
+    doc.text(formatRupiah(denda), cols[8], y);
+    y += 5;
   });
 
-  if (overtimes && overtimes.length > 0) {
-    y += 6;
-    if (y > 175) {
-      doc.addPage();
-      y = 20;
-    }
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9);
-    doc.text('RINGKASAN LEMBUR DISETUJUI (UU NO. 27 TAHUN 2026)', 14, y);
-    y += 6;
-    doc.setFontSize(7.5);
-    doc.setFont('helvetica', 'normal');
-    overtimes.forEach(function (o) {
-      if (y > 190) {
-        doc.addPage();
-        y = 20;
-      }
-      var comp = o.kategori_jadwal === 'Office'
-        ? ('Konversi Cuti: +' + (o.konversi_cuti_office || 0) + ' hr')
-        : ('Upah: ' + formatRupiah(o.upah_lembur_rp));
-      doc.text(
-        o.tanggal + ' | ' + o.nama_lengkap + ' (' + o.kategori_jadwal + ') | ' +
-        o.jam_mulai + '-' + o.jam_selesai + ' (' + o.total_jam_lembur + ' jam) | ' + comp,
-        16, y
-      );
-      y += 5;
-    });
-  }
+  y += 4;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.text('Total Log Absensi: ' + attRows.length + ' baris | Total Lembur Disetujui pada Periode Ini: ' + otRows.length + ' pengajuan', 14, y);
 
-  doc.save('Rekap_Absensi_Lembur_TalentaX.pdf');
+  doc.save('Rekap_Absensi_TalentaX_' + new Date().toISOString().slice(0, 10) + '.pdf');
 }
