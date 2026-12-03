@@ -1,15 +1,14 @@
 {
-  "id": "./",
-  "name": "TalentaX HRIS — Kehadiran, Cuti & Payroll",
+  "name": "TalentaX HRIS — Full Compliance",
   "short_name": "TalentaX",
-  "description": "Aplikasi HRIS Mobile-First untuk Absensi 3 Titik GPS, Cuti & Lembur UU No. 27 Tahun 2026, dan Slip Gaji BPJS.",
+  "description": "Aplikasi HRIS Terpadu: Absensi 3 Titik GPS, Cuti UU No. 27 Tahun 2026, Lembur, dan Payroll BPJS.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait-primary",
+  "background_color": "#F5F6F8",
   "theme_color": "#C82333",
-  "background_color": "#C82333",
-  "lang": "id",
+  "lang": "id-ID",
   "categories": ["business", "productivity"],
   "icons": [
     {
@@ -34,17 +33,29 @@
   "shortcuts": [
     {
       "name": "Live Attendance",
-      "short_name": "Absensi",
-      "description": "Buka Absen Masuk, Tengah, dan Pulang",
+      "short_name": "Absen",
+      "description": "Buka absensi masuk, tengah, atau pulang",
       "url": "./index.html?shortcut=attendance",
-      "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192" }]
+      "icons": [
+        {
+          "src": "./icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
     },
     {
       "name": "Ajukan Cuti / Izin",
       "short_name": "Time Off",
-      "description": "Pengajuan Cuti, Izin & Sakit",
+      "description": "Pengajuan cuti tahunan, izin sakit, dan cuti khusus",
       "url": "./index.html?shortcut=timeoff",
-      "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192" }]
+      "icons": [
+        {
+          "src": "./icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
     }
   ]
 }
